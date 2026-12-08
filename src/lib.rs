@@ -16,10 +16,18 @@
 extern crate alloc;
 
 pub mod index;
+#[cfg(feature = "isbn")]
+pub mod isbn;
 pub mod layout;
+#[cfg(feature = "meilisearch")]
+pub mod meilisearch;
 pub mod plan;
+#[cfg(feature = "postgres")]
+pub mod postgres;
 pub mod stem;
 mod text;
 pub mod translit;
+#[cfg(feature = "wasm")]
+pub mod wasm;
 
 pub use text::{Script, classify_script, fold, normalize, tokenize};
