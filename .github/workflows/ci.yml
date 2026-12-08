@@ -1,0 +1,33 @@
+name: CI
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/check.yml@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+    with:
+      mode: public-hosted
+      hosted-runner: ubuntu-24.04
+      toolchains: rust,cargo-nextest,cargo-deny,cargo-shear
+      rust-version: "1.100.1"
+      rust-components: rustfmt,clippy
+
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-26, windows-2025]
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/recipe.yml@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+    with:
+      mode: public-hosted
+      hosted-runner: ${{ matrix.runner }}
+      recipe: test
+      toolchains: rust,cargo-nextest
+      rust-version: "1.100.1"
+      rust-components: rustfmt,clippy
