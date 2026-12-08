@@ -212,6 +212,13 @@ impl SynonymExpander {
         }
     }
 
+    #[cfg(feature = "meilisearch")]
+    pub(crate) fn exact_entries(&self) -> impl Iterator<Item = (&str, &[String])> {
+        self.exact
+            .iter()
+            .map(|(phrase, alternatives)| (phrase.as_str(), alternatives.as_slice()))
+    }
+
     /// Looks up alternatives for one phrase in the selected form.
     #[must_use]
     pub fn expand(&self, phrase: &str, form: SynonymForm) -> &[String] {

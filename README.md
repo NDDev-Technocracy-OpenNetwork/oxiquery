@@ -49,15 +49,166 @@ Sources for the tables are the [Windows Kazakh driver keymap](https://kbdlayout.
 
 Repair preserves whitespace and protects tokens containing digits, email addresses, URLs, and ISBN labels. For bare domains it recognizes common top-level domains. A Kazakh letter on the number row can map back to its source key. Number-row digits and operators in the input stay unchanged. Repairs are additional candidates for the search engine to rank.
 
-## Build and verify
+## Features
 
-Rust 1.88 or later is required. The default feature enables std. Disable default features for an alloc-only build and enable serde for serialization of query plans and index terms.
+| Feature | What it enables | `no_std` + `alloc` | Additional dependencies |
+| --- | --- | --- | --- |
+| `std` (default) | Standard-library support in enabled dependencies | No | None |
+| `serde` | Serialization for query plans, index terms, and ISBNs when enabled | Yes | `serde` |
+| `isbn` | ISBN-10 and ISBN-13 validation and conversion | Yes | None |
+| `postgres` | PostgreSQL full-text and trigram query inputs | Yes | None |
+| `meilisearch` | Federated search payloads, canonical index settings, and index compaction | No | `serde`, `serde_json`, `serde_json_canonicalizer` |
+| `wasm` | JavaScript bindings for text and query transforms | Yes | `wasm-bindgen` |
+
+The core uses `unicode-normalization` and `thiserror`. Disable default features for an alloc-only build.
+
+## Non-goals
+
+Applications own HTTP requests, database connections, and async execution. The library ships without an HTTP client, SQL driver, required runtime, bundled ML models, or `unsafe` code.
+
+## Serde
+
+Enable `serde` to serialize query plans and index terms with a Serde serializer. This example uses `serde_json` in the application.
+
+```rust
+use oxiquery::plan::{QueryPlan, QueryPlanner};
+
+let plan = QueryPlanner::default().plan("Café");
+let json = serde_json::to_string(&plan).unwrap();
+let decoded: QueryPlan = serde_json::from_str(&json).unwrap();
+assert_eq!(decoded, plan);
+```
+
+## ISBN
+
+Enable `isbn`. Check for a validated identifier before passing other queries to `QueryPlanner`.
+
+```rust
+use oxiquery::{isbn::extract_isbn_query, plan::QueryPlanner};
+
+let query = "ISBN-10: 0-201-63361-2";
+if let Some(isbn) = extract_isbn_query(query) {
+    assert_eq!(isbn.as_str(), "9780201633610");
+    assert_eq!(isbn.isbn10().as_deref(), Some("0201633612"));
+} else {
+    let _plan = QueryPlanner::default().plan(query);
+}
+```
+
+## PostgreSQL
+
+Enable `postgres`. Bind the returned values as parameters in calls like `to_tsquery('simple', $1)`, `to_tsvector('simple', $1)`, and `similarity(search_text, $1)`. The planner adapter combines distinct lane expressions with OR.
+
+```rust
+use oxiquery::{
+    index::{IndexTerms, Projection},
+    plan::QueryPlanner,
+    postgres::{TsQueryMode, to_tsquery, to_tsquery_from_plan, trigram_query, tsvector_text},
+};
+
+let query = to_tsquery("Cafés & !book", TsQueryMode::PrefixLastAnd);
+assert_eq!(query.as_deref(), Some("cafes & book:*"));
+
+let plan = QueryPlanner::default().plan("Cafés");
+assert!(to_tsquery_from_plan(&plan).is_some());
+assert_eq!(trigram_query("  Cafés \t near me "), "cafes near me");
+
+let terms = IndexTerms::project("Running cafés", None, Projection::Positional);
+assert_eq!(tsvector_text(&terms), "running run cafes cafe");
+```
+
+## Meilisearch
+
+Enable `meilisearch` for Meilisearch v1.15 and later. `IndexUid` accepts 1 to 400 ASCII letters, digits, hyphens, or underscores. Send the federated JSON body to `POST /multi-search` using your HTTP client. A lane mapper can select an index and options or return `None` to skip the lane. Set `FederationOptions::facets_by_index` to request facet fields by index.
+
+```rust
+use oxiquery::{
+    index::{SynonymDirection, SynonymExpander},
+    meilisearch::{FederatedSearch, FederationOptions, IndexSettings, LaneQueryConfig},
+    plan::QueryPlanner,
+};
+
+let plan = QueryPlanner::default().plan("Cafés");
+let route = LaneQueryConfig {
+    attributes_to_search_on: vec!["title".into()],
+    ..LaneQueryConfig::new("items".parse().unwrap())
+};
+let request = FederatedSearch::from_plan(
+    &plan,
+    |_| Some(route.clone()),
+    FederationOptions { limit: Some(10), ..FederationOptions::default() },
+);
+let body = request.to_json().unwrap();
+assert!(body.contains("\"indexUid\":\"items\""));
+
+let mut synonyms = SynonymExpander::default();
+synonyms.register("mug", "cup", SynonymDirection::Both);
+let settings = IndexSettings {
+    searchable_attributes: Some(vec!["title".into()]),
+    ..IndexSettings::default()
+}.with_synonym_expander(&synonyms);
+let canonical = settings.to_canonical_json().unwrap();
+assert_eq!(canonical, r#"{"searchableAttributes":["title"],"synonyms":{"cup":["mug"],"mug":["cup"]}}"#);
+```
+
+Send settings to `PATCH /indexes/{indexUid}/settings`. The canonical JSON can also be passed to a caller-selected hash function. Synonyms exported from the expander retain their direction and use phrases of up to three words.
+
+Implement `IndexCompaction` on your backend to supply the index build, write fence, catch-up, swap, finish, and fence release operations. `finish` completes the successful swap and releases the fence. On a returned error once fencing starts, `compact` calls `release_fence`, preserves both errors if cleanup also fails, and leaves index lifetime to the backend.
+
+```rust
+use oxiquery::meilisearch::{CompactionError, IndexCompaction, IndexUid};
+
+async fn rebuild<C: IndexCompaction>(
+    backend: &C,
+    live: &IndexUid,
+    candidate: &IndexUid,
+) -> Result<C::Report, CompactionError<C::Error>> {
+    backend.compact(live, candidate).await
+}
+```
+
+## WebAssembly
+
+Enable `wasm` for JavaScript bindings. The library compiles with `no_std` + `alloc`. Build the standalone browser artifact with the default `std` feature for the allocator and panic handler. Use the `wasm-bindgen` CLI version that matches the crate in `Cargo.lock`.
 
 ```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo rustc --locked --target wasm32-unknown-unknown --release --features wasm --crate-type cdylib
+wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/oxiquery.wasm
+```
+
+Serve this module from the same HTTP origin as the generated `pkg` directory.
+
+```html
+<script type="module">
+  import init, { fold, normalize, tokenize, repairLayout, planQueries } from './pkg/oxiquery.js';
+  await init();
+
+  console.log(fold('Cafés Қала'));       // cafes кала
+  console.log(normalize('Cafe\u0301'));  // Café
+  console.log(tokenize('Café, Қала'));    // ['Café', 'Қала']
+  console.log(repairLayout('Ghbdtn'));    // Привет
+  console.log(planQueries('Running'));   // Ordered query lane text
+</script>
+```
+
+## Build and verify
+
+Rust 1.88 or later is required. Install the WebAssembly target before running the full verification recipes.
+
+```sh
+rustup target add wasm32-unknown-unknown
 just check
 just test
 just verify
-cargo check --no-default-features
+cargo check --locked --no-default-features
+```
+
+Run the microbenchmarks in release mode. The harness reports measured calls, mean nanoseconds per call, input MB/s, and the p50 and p95 of batch averages. WASM rows time the Rust functions on the host.
+
+```sh
+cargo run --locked --release --example bench --all-features
 ```
 
 To compare every word in the official English and Russian Snowball data, check out [snowball-data at 019921c](https://github.com/snowballstem/snowball-data/tree/019921c3a41c2b70063ee3feb215a00c8e594597) outside this repository and run:
@@ -70,4 +221,4 @@ This compares 49,785 Russian and 42,649 English entries against their expected s
 
 ## Credits
 
-Built by [NDDev](https://nddev.ai). The crate is Apache-2.0 licensed. See [NOTICE](NOTICE) for the Snowball license and attribution.
+Built by [NDDev](https://nddev.ai). If you use oxiquery, credit NDDev and link to the [repository](https://github.com/NDDev-Technocracy-OpenNetwork/oxiquery). The crate is Apache-2.0 licensed. See [NOTICE](NOTICE) for the Snowball license and attribution.

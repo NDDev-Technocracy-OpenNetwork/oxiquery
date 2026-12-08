@@ -10,6 +10,7 @@ homepage = "https://nddev.ai"
 readme = "README.md"
 keywords = ["search", "unicode", "i18n", "stemming", "keyboard-layout"]
 categories = ["text-processing", "internationalization", "no-std"]
+exclude = ["/.github", "/AGENTS.md", "/CLAUDE.md", "/renovate.json"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -18,16 +19,32 @@ targets = ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
 
 [features]
 default = ["std"]
-std = ["thiserror/std", "unicode-normalization/std", "serde?/std"]
+std = ["thiserror/std", "unicode-normalization/std", "serde?/std", "wasm-bindgen?/std"]
 serde = ["dep:serde"]
+isbn = []
+postgres = []
+meilisearch = ["std", "serde", "dep:serde_json", "dep:serde_json_canonicalizer"]
+wasm = ["dep:wasm-bindgen"]
 
 [dependencies]
 unicode-normalization = { version = "0.1.26", default-features = false }
 thiserror = { version = "2.0.21", default-features = false }
 serde = { version = "1.0.229", default-features = false, features = ["alloc", "derive"], optional = true }
 
+serde_json = { version = "1.0.157", optional = true }
+serde_json_canonicalizer = { version = "0.4.1", optional = true }
+wasm-bindgen = { version = "0.2.130", default-features = false, optional = true }
+
 [dev-dependencies]
 proptest = "1.12.0"
+
+[[example]]
+name = "snowball"
+required-features = ["std"]
+
+[[example]]
+name = "bench"
+required-features = ["std"]
 
 [lints.rust]
 unsafe_code = "forbid"
