@@ -1,0 +1,37 @@
+[package]
+name = "oxiquery"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+description = "Fast multilingual search query normalization, keyboard-layout repair, folding and stemming for Rust. Built by NDDev (https://nddev.ai)."
+repository = "https://github.com/NDDev-Technocracy-OpenNetwork/oxiquery"
+homepage = "https://nddev.ai"
+readme = "README.md"
+keywords = ["search", "unicode", "i18n", "stemming", "keyboard-layout"]
+categories = ["text-processing", "internationalization", "no-std"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+targets = ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
+
+[features]
+default = ["std"]
+std = ["thiserror/std", "unicode-normalization/std", "serde?/std"]
+serde = ["dep:serde"]
+
+[dependencies]
+unicode-normalization = { version = "0.1.26", default-features = false }
+thiserror = { version = "2.0.21", default-features = false }
+serde = { version = "1.0.229", default-features = false, features = ["alloc", "derive"], optional = true }
+
+[dev-dependencies]
+proptest = "1.12.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
