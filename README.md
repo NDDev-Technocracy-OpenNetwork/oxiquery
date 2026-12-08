@@ -22,15 +22,17 @@ assert!(plan.lanes.iter().any(|lane| {
 }));
 
 let short = IndexTerms::project("Running cafés", None, Projection::Positional);
-assert_eq!(short.positional, ["run", "cafe"]);
+assert_eq!(short.positional, ["running", "run", "cafes", "cafe"]);
 
 let long = IndexTerms::project("Running cafés running lake", None, Projection::Differing);
-assert_eq!(long.differing, ["cafe", "run"]);
+assert_eq!(long.differing, ["cafe", "cafes", "run"]);
 ```
+
+The positional projection emits each folded word followed by its distinct stem. The differing projection keeps unique variants that differ from the lowercase original, so whole-word matches such as cafés to cafes remain available.
 
 Pass a Kazakh locale hint when Cyrillic words share spelling with Russian. The Kazakh stemmer removes nominal suffixes using vowel harmony and consonant agreement, with a minimum of three root letters, raised to four for the plural pair -тар/-тер to reduce false matches. Dictionary lookup can complement it for short and ambiguous forms.
 
-Query candidates carry a relative weight and a matching policy. The final token uses prefix matching by default. With trailing whitespace it uses whole-token matching. Exact input stays available as its own lane. A caller guard can reject the input or any candidate, and a caller can supply entity and custom lanes. Synonyms are one-hop lookups with explicit directions.
+Query candidates carry a relative weight and a matching policy. The final token uses prefix matching by default. With trailing whitespace it uses whole-token matching. An identifier-only query uses a single whole-token identifier lane when enabled. Other queries start with the exact text. A caller guard can reject the input or any candidate, and a caller can supply entity and custom lanes. Synonyms are one-hop lookups with explicit directions.
 
 ## Keyboard coverage
 
@@ -45,7 +47,7 @@ The physical tables cover the printable US-position keys with base and Shift lay
 
 Sources for the tables are the [Windows Kazakh driver keymap](https://kbdlayout.info/KBDKAZ/overview%2Bscancodes), [Windows Russian driver keymap](https://kbdlayout.info/KBDRU/overview%2Bscancodes), XKB [Kazakh](https://iso.netbsd.org/pub/NetBSD/NetBSD-current/xsrc/external/mit/xkeyboard-config/dist/symbols/kz) and [Russian](https://iso.netbsd.org/pub/NetBSD/NetBSD-current/xsrc/external/mit/xkeyboard-config/dist/symbols/ru), and the macOS [Kazakh keymap](https://commons.wikimedia.org/wiki/File:Kazakh_macOS_layout.svg) and [Russian key translation tables](https://orsolabs.dev/mochi-type/guides/mac-russian-keyboard-layouts-which-to-learn/).
 
-Repair preserves whitespace and protects tokens containing digits, email addresses, URLs, and ISBN labels. A Kazakh letter on the number row can map back to its source key. Number-row digits and operators in the input stay unchanged. Repairs are additional candidates for the search engine to rank.
+Repair preserves whitespace and protects tokens containing digits, email addresses, URLs, and ISBN labels. For bare domains it recognizes common top-level domains. A Kazakh letter on the number row can map back to its source key. Number-row digits and operators in the input stay unchanged. Repairs are additional candidates for the search engine to rank.
 
 ## Build and verify
 

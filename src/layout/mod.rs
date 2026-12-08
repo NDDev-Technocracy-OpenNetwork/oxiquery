@@ -200,32 +200,77 @@ fn remap(
 }
 
 pub(crate) fn protected_token(token: &str) -> bool {
-    let host = token
-        .trim_matches(|ch: char| !(ch.is_alphanumeric() || ch == '@'))
-        .split('/')
+    const SCHEMES: &[&str] = &["mailto", "data", "urn", "isbn", "tel", "ftp"];
+    const COMMON_TLDS: &[&str] = &[
+        "com",
+        "org",
+        "net",
+        "io",
+        "dev",
+        "ai",
+        "gov",
+        "edu",
+        "app",
+        "co",
+        "me",
+        "info",
+        "biz",
+        "test",
+        "example",
+        "localhost",
+        "kz",
+        "ru",
+        "uk",
+        "de",
+        "fr",
+        "es",
+        "it",
+        "nl",
+        "pl",
+        "tr",
+        "ua",
+        "jp",
+        "cn",
+        "kr",
+        "in",
+        "au",
+        "ca",
+        "us",
+        "eu",
+        "gg",
+        "tv",
+    ];
+
+    let unwrapped = token.trim_start_matches(|ch: char| !ch.is_alphanumeric());
+    let has_scheme = unwrapped.split_once(':').is_some_and(|(scheme, _)| {
+        SCHEMES
+            .iter()
+            .any(|known| scheme.eq_ignore_ascii_case(known))
+    });
+    let host = unwrapped
+        .split(['/', '?', '#'])
         .next()
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .trim_end_matches(|ch: char| !ch.is_alphanumeric());
     let domain = host.rsplit_once('.').is_some_and(|(name, suffix)| {
         !name.is_empty()
-            && (2..=63).contains(&suffix.chars().count())
-            && suffix.chars().all(char::is_alphabetic)
             && name
                 .chars()
                 .all(|ch| ch.is_alphanumeric() || ".-".contains(ch))
+            && (COMMON_TLDS
+                .iter()
+                .any(|tld| suffix.eq_ignore_ascii_case(tld))
+                || suffix.chars().flat_map(char::to_lowercase).eq("рф".chars()))
     });
-    let has_scheme = token.split_once(':').is_some_and(|(scheme, value)| {
-        !value.is_empty()
-            && scheme.starts_with(|ch: char| ch.is_ascii_alphabetic())
-            && scheme
-                .bytes()
-                .all(|ch| ch.is_ascii_alphanumeric() || b"+.-".contains(&ch))
-    });
+
     token.chars().any(char::is_numeric)
-        || host.eq_ignore_ascii_case("ISBN")
-        || has_scheme
         || token.contains('@')
         || token.contains("://")
-        || host.starts_with("www.")
+        || host.eq_ignore_ascii_case("ISBN")
+        || has_scheme
+        || host
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
         || domain
 }
 

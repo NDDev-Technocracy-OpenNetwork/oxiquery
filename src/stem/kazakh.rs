@@ -132,6 +132,7 @@ fn case(word: &str) -> Option<(&str, bool)> {
         &[
             ("на", "не", ThirdPossessive),
             ("нда", "нде", ThirdPossessive),
+            ("нан", "нен", ThirdPossessive),
         ],
     ) {
         return Some((base, true));

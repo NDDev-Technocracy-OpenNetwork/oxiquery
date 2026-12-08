@@ -17,7 +17,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Projection {
-    /// Preserve input token positions for phrase matching in short fields.
+    /// Emit folded words and their distinct stems in input order.
     Positional,
     /// Emit only unique changes, in lexical order, for long fields.
     Differing,
@@ -29,7 +29,7 @@ pub enum Projection {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct IndexTerms {
-    /// One folded and stemmed term per input token when requested.
+    /// A folded term followed by its stem when they differ, in input token order.
     pub positional: Vec<String>,
     /// Unique projected terms that differ from their NFC lowercase input token.
     pub differing: Vec<String>,
@@ -43,17 +43,19 @@ impl IndexTerms {
         let mut differing = BTreeSet::new();
         for token in tokenize(text) {
             let exact = lowercase(token);
-            let term = morphology(&exact, locale);
-            if projection != Projection::Positional && term != exact {
-                if projection == Projection::Both {
-                    differing.insert(term.clone());
+            let folded = fold(&exact);
+            let stemmed = stemmed_variant(&exact, &folded, locale);
+            for term in core::iter::once(folded).chain(stemmed) {
+                if projection == Projection::Differing {
+                    if term != exact {
+                        differing.insert(term);
+                    }
                 } else {
-                    differing.insert(term);
-                    continue;
+                    if projection == Projection::Both && term != exact {
+                        differing.insert(term.clone());
+                    }
+                    positional.push(term);
                 }
-            }
-            if projection != Projection::Differing {
-                positional.push(term);
             }
         }
         Self {
@@ -64,20 +66,30 @@ impl IndexTerms {
 }
 
 pub(crate) fn morphology(lower: &str, locale: Option<Locale>) -> String {
+    let folded = fold(lower);
+    stemmed_variant(lower, &folded, locale).unwrap_or(folded)
+}
+
+fn stemmed_variant(lower: &str, folded: &str, locale: Option<Locale>) -> Option<String> {
     if lower.chars().any(char::is_numeric) {
-        return fold(lower);
+        return None;
     }
-    match classify_script(lower) {
+    let cyrillic_stem = match classify_script(lower) {
         Script::Latin => {
-            let folded = fold(lower);
-            BuiltInStemmer::EnglishPorter2.stem(&folded).into_owned()
+            let stem = BuiltInStemmer::EnglishPorter2.stem(folded);
+            return (stem != folded).then(|| stem.into_owned());
         }
         Script::Cyrillic if locale == Some(Locale::Kazakh) || has_kazakh_letters(lower) => {
-            fold(&BuiltInStemmer::KazakhNominal.stem(lower))
+            BuiltInStemmer::KazakhNominal.stem(lower)
         }
-        Script::Cyrillic => fold(&BuiltInStemmer::RussianSnowball.stem(lower)),
-        _ => fold(lower),
+        Script::Cyrillic => BuiltInStemmer::RussianSnowball.stem(lower),
+        _ => return None,
+    };
+    if cyrillic_stem == lower {
+        return None;
     }
+    let stem = fold(&cyrillic_stem);
+    (stem != folded).then_some(stem)
 }
 
 /// Normalization used to look up a synonym.

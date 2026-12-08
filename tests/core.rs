@@ -83,6 +83,35 @@ fn builtin_keyboard_repair_and_protected_tokens() {
 }
 
 #[test]
+fn domain_and_scheme_guards_allow_keyboard_punctuation() {
+    let pairs = [
+        LayoutPair::new("ru", US_QWERTY, RUSSIAN, NumberRowPolicy::Preserve),
+        LayoutPair::new("kk", US_QWERTY, KAZAKH, NumberRowPolicy::Guarded),
+    ];
+    for pair in pairs {
+        for (input, expected) in [
+            ("k.lb", "люди"),
+            ("rk.xb", "ключи"),
+            ("y.fyc", "нюанс"),
+            ("gk.cs", "плюсы"),
+            ("dm.uf", "вьюга"),
+            ("gj:fh", "поЖар"),
+            ("VJ:YJ", "МОЖНО"),
+        ] {
+            let candidate = pair
+                .repair(input, Direction::Forward)
+                .unwrap_or_else(|| panic!("{input}"));
+            assert_eq!(candidate.text, expected);
+        }
+        let protected = "user@host.dev https://x.test/?q=1 пример.РФ data:text/plain,x www.example.org WWW.EXAMPLE.ORG host.DEV/path urn:example ftp:archive";
+        let input = format!("ghbdtn {protected}");
+        let candidate = pair.repair(&input, Direction::Forward).unwrap();
+        assert_eq!(candidate.text, format!("привет {protected}"));
+        assert_eq!(candidate.suppressed_tokens, 9);
+    }
+}
+
+#[test]
 fn custom_keymap_registration() {
     const BASE: &str = "ё1234567890-=йцукенгшщзхъ\\фывапролджэячсмитьбю.";
     const SHIFT: &str = "Ё!\"№;%:?*()_+ЙЦУКЕНГШЩЗХЪ/ФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
@@ -122,9 +151,14 @@ fn transliteration_prefers_longest_rules_and_respects_locale() {
     let kk = Transliterator::new(Locale::Kazakh);
     assert_eq!(
         kk.transliterate("ÄĞÑ ÖŪÜ Ş Q qh mai ılım"),
-        "әғң өұү ш қ қһ май ілім"
+        "әғң өұү ш қ қх май ылым"
     );
     assert_eq!(kk.transliterate("A\u{308}i"), "әй");
+    assert_eq!(kk.transliterate("ğılım"), "ғылым");
+    assert_eq!(kk.transliterate("I İ"), "ы и");
+    assert_eq!(kk.transliterate("Qazaqstan tarihy"), "қазақстан тарихы");
+    assert_eq!(kk.transliterate("text"), "текст");
+    assert_eq!(ru.transliterate("text"), "текст");
     assert_eq!(ru.transliterate("Привет mir"), "Привет мир");
     let rules = [
         Rule {
@@ -179,6 +213,10 @@ fn kazakh_nominal_suffix_sequences() {
         ("мектептерімізден", "мектеп"),
         ("қаламдарымнан", "қалам"),
         ("кітаптарында", "кітап"),
+        ("жолынан", "жол"),
+        ("кітабынан", "кітап"),
+        ("қаласынан", "қала"),
+        ("әжесінен", "әже"),
         ("орманға", "орман"),
         ("дәптеріме", "дәптер"),
         ("дәптер", "дәптер"),
@@ -201,11 +239,28 @@ fn kazakh_nominal_suffix_sequences() {
 #[test]
 fn index_twins_and_one_hop_synonyms() {
     let terms = IndexTerms::project("Running cafés running lake", None, Projection::Both);
-    assert_eq!(terms.positional, ["run", "cafe", "run", "lake"]);
-    assert_eq!(terms.differing, ["cafe", "run"]);
+    assert_eq!(
+        terms.positional,
+        ["running", "run", "cafes", "cafe", "running", "run", "lake"]
+    );
+    assert_eq!(terms.differing, ["cafe", "cafes", "run"]);
     let terms = IndexTerms::project("кітаптарында", Some(Locale::Kazakh), Projection::Differing);
     assert!(terms.positional.is_empty());
-    assert_eq!(terms.differing, ["китап"]);
+    assert_eq!(terms.differing, ["китап", "китаптарында"]);
+    let terms = IndexTerms::project("кітаптарында", Some(Locale::Kazakh), Projection::Positional);
+    assert_eq!(terms.positional, ["китаптарында", "китап"]);
+    assert!(terms.differing.is_empty());
+
+    for (indexed, query, locale) in [
+        ("cafés", "cafes ", None),
+        ("кітаптарында", "китаптарында ", Some(Locale::Kazakh)),
+    ] {
+        let terms = IndexTerms::project(indexed, locale, Projection::Both);
+        let plan = QueryPlanner::default().plan(query);
+        assert_eq!(plan.lanes[0].matching, MatchPolicy::WholeTokens);
+        assert!(terms.positional.contains(&plan.lanes[0].text));
+        assert!(terms.differing.contains(&plan.lanes[0].text));
+    }
 
     let mut synonyms = SynonymExpander::new(
         None,
@@ -264,8 +319,16 @@ fn planner_lanes_caps_guards_and_whole_tokens() {
             .any(|lane| lane.kind == LaneKind::CrossScript)
     );
     let identifier = planner.plan("ISBN 978-1-2345-6789-7");
+    assert_eq!(identifier.lanes.len(), 1);
     assert_eq!(identifier.lanes[0].kind, LaneKind::Identifier);
     assert_eq!(identifier.lanes[0].matching, MatchPolicy::WholeTokens);
+
+    let mut config = QueryPlannerConfig::default();
+    config.weights.identifier = 0;
+    let fallback = QueryPlanner::new(config).plan("ISBN 978-1-2345-6789-7");
+    assert_eq!(fallback.lanes.len(), 1);
+    assert_eq!(fallback.lanes[0].kind, LaneKind::Exact);
+    assert_eq!(fallback.lanes[0].matching, MatchPolicy::PrefixLast);
     assert_eq!(
         planner.plan("word").lanes[0].matching,
         MatchPolicy::PrefixLast

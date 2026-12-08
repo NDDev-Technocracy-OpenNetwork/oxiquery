@@ -294,7 +294,7 @@ impl<'a> QueryPlanner<'a> {
             items: &mut plan.lanes,
         };
         let identifier = query.split_whitespace().all(protected_token);
-        if identifier {
+        if identifier && self.config.weights.identifier > 0 {
             lanes.push(QueryLane {
                 kind: LaneKind::Identifier,
                 text: String::from(query),
@@ -302,8 +302,9 @@ impl<'a> QueryPlanner<'a> {
                 matching: MatchPolicy::WholeTokens,
                 reason: LaneReason::Transform,
             });
+        } else {
+            lanes.add(LaneKind::Exact, normalize(query), LaneReason::Transform);
         }
-        lanes.add(LaneKind::Exact, normalize(query), LaneReason::Transform);
         if !identifier {
             self.expand(query, &mut lanes);
         }

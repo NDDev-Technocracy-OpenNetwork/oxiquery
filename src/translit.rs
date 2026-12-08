@@ -24,7 +24,7 @@ pub struct Rule<'a> {
     pub cyrillic: &'a str,
 }
 
-const DIGRAPHS: &[(&str, &str)] = &[
+const LATIN_SEQUENCES: &[(&str, &str)] = &[
     ("shch", "щ"),
     ("zh", "ж"),
     ("kh", "х"),
@@ -34,6 +34,7 @@ const DIGRAPHS: &[(&str, &str)] = &[
     ("yu", "ю"),
     ("ya", "я"),
     ("yo", "ё"),
+    ("x", "кс"),
 ];
 
 /// A locale plus optional caller-supplied transliteration rules.
@@ -96,7 +97,7 @@ impl<'a> Transliterator<'a> {
                                 best
                             }
                         });
-                    let builtin = DIGRAPHS
+                    let builtin = LATIN_SEQUENCES
                         .iter()
                         .find(|(latin, _)| remaining.starts_with(latin))
                         .filter(|_| self.locale != Locale::English);
@@ -139,9 +140,8 @@ fn single(ch: char, locale: Locale, final_i: bool) -> char {
             'ū' => return 'ұ',
             'ü' => return 'ү',
             'ş' => return 'ш',
-            'ı' => return 'і',
+            'ı' => return 'ы',
             'q' => return 'қ',
-            'h' => return 'һ',
             'w' => return 'у',
             _ => {}
         }
