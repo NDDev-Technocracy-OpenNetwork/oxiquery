@@ -108,14 +108,28 @@ pub fn trigram_query(input: &str) -> String {
     fold(input).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Joins both projections as text for a bound to_tsvector('simple', $1) parameter.
+/// Prepares text for a bound to_tsvector('simple', $1) parameter.
+///
+/// Preserves the order and repetitions in the positional projection, then
+/// appends differing terms absent from that projection.
 #[must_use]
 pub fn tsvector_text(terms: &IndexTerms) -> String {
+    if terms.differing.is_empty() {
+        return terms.positional.join(" ");
+    }
+
+    let positional: BTreeSet<_> = terms.positional.iter().map(String::as_str).collect();
     terms
         .positional
         .iter()
-        .chain(&terms.differing)
         .map(String::as_str)
+        .chain(
+            terms
+                .differing
+                .iter()
+                .map(String::as_str)
+                .filter(|term| !positional.contains(term)),
+        )
         .collect::<Vec<_>>()
         .join(" ")
 }

@@ -138,7 +138,7 @@ fn main() {
             "ISBN-10: 0-8044-2957-X",
             "979-10-90636-07-1",
             "9785170900008",
-            "ISBN: 978-0-13-110362-8",
+            "ISBN: 978-0-13-110362-7",
         ],
         oxiquery::isbn::parse_isbn,
     );
@@ -181,6 +181,7 @@ fn main() {
                 FederationOptions {
                     offset: None,
                     limit: Some(20),
+                    ..FederationOptions::default()
                 },
             )
             .to_json()

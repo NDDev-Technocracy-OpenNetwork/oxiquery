@@ -122,11 +122,23 @@ mod postgres {
         assert_eq!(to_tsquery("!:* & |\t🐾", TsQueryMode::And), None);
         assert_eq!(to_tsquery(&"a".repeat(2048), TsQueryMode::And), None);
         assert_eq!(trigram_query("  Cafés \t ҚАЛА "), "cafes кала");
-        let terms = IndexTerms::project("Running cafés", None, Projection::Both);
-        assert_eq!(
-            tsvector_text(&terms),
-            "running run cafes cafe cafe cafes run"
-        );
+    }
+
+    #[test]
+    fn tsvector_preserves_positions_and_appends_only_new_terms() {
+        for (projection, expected) in [
+            (Projection::Positional, "running run cafes cafe"),
+            (Projection::Differing, "cafe cafes run"),
+            (Projection::Both, "running run cafes cafe"),
+        ] {
+            let terms = IndexTerms::project("Running cafés", None, projection);
+            assert_eq!(tsvector_text(&terms), expected, "{projection:?}");
+        }
+        let terms = IndexTerms {
+            positional: vec!["run".into(), "cafe".into(), "run".into()],
+            differing: vec!["cafes".into(), "run".into(), "coffee".into()],
+        };
+        assert_eq!(tsvector_text(&terms), "run cafe run cafes coffee");
     }
 
     #[test]
@@ -260,7 +272,6 @@ mod meilisearch {
                 } else if lane.text == "cup" {
                     config.attributes_to_search_on = vec!["title".into()];
                     config.filter = Some(format!("priority = {}", lane.weight));
-                    config.facets = vec!["color".into()];
                     config.matching_strategy = Some(MatchingStrategy::All);
                     config.show_ranking_score = Some(false);
                     config.ranking_score_threshold = Some(0.75);
@@ -270,15 +281,20 @@ mod meilisearch {
             FederationOptions {
                 offset: Some(0),
                 limit: Some(10),
+                facets_by_index: BTreeMap::from([(
+                    IndexUid::new("products").unwrap(),
+                    vec!["color".into()],
+                )]),
             },
         );
+        let encoded = to_value(&request).unwrap();
         assert_eq!(
-            to_value(&request).unwrap(),
+            encoded,
             json!({
-                "federation": {"offset": 0, "limit": 10},
+                "federation": {"offset": 0, "limit": 10, "facetsByIndex": {"products": ["color"]}},
                 "queries": [
                     {"indexUid": "products", "q": "cup", "attributesToSearchOn": ["title"],
-                     "filter": "priority = 55", "facets": ["color"], "matchingStrategy": "all",
+                     "filter": "priority = 55", "matchingStrategy": "all",
                      "showRankingScore": false, "rankingScoreThreshold": 0.75,
                      "federationOptions": {"weight": 55}},
                     {"indexUid": "products", "q": "mug", "federationOptions": {"weight": 90}},
@@ -287,12 +303,47 @@ mod meilisearch {
                 ],
             })
         );
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&request.to_json().unwrap()).unwrap(),
-            to_value(&request).unwrap()
+        let decoded = serde_json::from_str(&request.to_json().unwrap()).unwrap();
+        assert_eq!(request, decoded);
+        assert_eq!(to_value(FederationOptions::default()).unwrap(), json!({}));
+        assert!(
+            encoded["queries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|query| query.get("facets").is_none())
         );
         let empty = FederatedSearch::from_plan(&plan, |_| None, FederationOptions::default());
         assert!(matches!(empty.to_json(), Err(MeilisearchError::EmptyQuery)));
+    }
+
+    #[test]
+    fn validates_ranking_score_threshold_before_serializing() {
+        let plan = oxiquery::plan::QueryPlanner::default().plan("cup");
+        let mut request = FederatedSearch::from_plan(
+            &plan,
+            |_| Some(LaneQueryConfig::new(IndexUid::new("products").unwrap())),
+            FederationOptions::default(),
+        );
+        for threshold in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1, 1.5] {
+            request.queries[0].config.ranking_score_threshold = Some(threshold);
+            assert!(
+                matches!(
+                    request.to_json(),
+                    Err(MeilisearchError::InvalidRankingScoreThreshold)
+                ),
+                "{threshold}"
+            );
+        }
+        for threshold in [0.0, 0.75, 1.0] {
+            request.queries[0].config.ranking_score_threshold = Some(threshold);
+            let json: serde_json::Value =
+                serde_json::from_str(&request.to_json().unwrap()).unwrap();
+            assert_eq!(
+                json["queries"][0]["rankingScoreThreshold"],
+                json!(threshold)
+            );
+        }
     }
 
     #[test]
@@ -429,6 +480,19 @@ mod meilisearch {
         ) -> impl Future<Output = Result<(), Self::Error>> + Send {
             ready(self.step("release"))
         }
+    }
+
+    #[test]
+    fn compaction_rejects_the_same_index_before_backend_calls() {
+        let live = IndexUid::new("products").unwrap();
+        let compactor = Compactor {
+            calls: Mutex::default(),
+            failures: &[],
+        };
+        let mut task = pin!(compactor.compact(&live, &live));
+        let result = task.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(result, Poll::Ready(Err(CompactionError::SameIndexUid)));
+        assert!(compactor.calls.lock().unwrap().is_empty());
     }
 
     #[test]

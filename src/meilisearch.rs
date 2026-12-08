@@ -78,6 +78,9 @@ pub enum MeilisearchError {
     /// The request has no usable queries.
     #[error("federated search requires at least one nonempty query")]
     EmptyQuery,
+    /// A ranking score threshold is nonfinite or outside the accepted range.
+    #[error("ranking score threshold must be finite and between 0 and 1")]
+    InvalidRankingScoreThreshold,
     /// The search payload could not be serialized.
     #[error("could not serialize federated search: {0}")]
     Serialization(#[source] serde_json::Error),
@@ -98,8 +101,9 @@ pub enum MatchingStrategy {
     Frequency,
 }
 
-/// Pagination for the merged result list.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+/// Pagination and facets for the merged result list.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FederationOptions {
     /// Number of merged hits to skip.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -107,6 +111,9 @@ pub struct FederationOptions {
     /// Maximum number of merged hits to return.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// Facet fields to request from each index.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub facets_by_index: BTreeMap<IndexUid, Vec<String>>,
 }
 
 /// Caller-selected index and search options for a lane.
@@ -121,16 +128,13 @@ pub struct LaneQueryConfig {
     /// Meilisearch filter expression supplied by the caller.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filter: Option<String>,
-    /// Facet fields to request when nonempty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub facets: Vec<String>,
     /// Override the engine's default matching strategy.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matching_strategy: Option<MatchingStrategy>,
     /// Include the ranking score in each hit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_ranking_score: Option<bool>,
-    /// Minimum ranking score for returned hits.
+    /// Minimum ranking score for returned hits, from 0 to 1 inclusive.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ranking_score_threshold: Option<f64>,
 }
@@ -143,7 +147,6 @@ impl LaneQueryConfig {
             index_uid,
             attributes_to_search_on: Vec::new(),
             filter: None,
-            facets: Vec::new(),
             matching_strategy: None,
             show_ranking_score: None,
             ranking_score_threshold: None,
@@ -174,7 +177,7 @@ pub struct FederatedQuery {
 /// JSON body for POST /multi-search with federation enabled.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct FederatedSearchRequest {
-    /// Pagination for the merged results.
+    /// Pagination and facet selection for the merged results.
     pub federation: FederationOptions,
     /// Queries in query-plan order after routing and deduplication.
     pub queries: Vec<FederatedQuery>,
@@ -185,11 +188,21 @@ impl FederatedSearchRequest {
     ///
     /// # Errors
     ///
-    /// Returns an error when the request has no queries, contains blank query text,
-    /// or cannot be serialized.
+    /// Returns an error when a request has no queries, contains blank query text,
+    /// sets an invalid ranking score threshold, or cannot be serialized.
     pub fn to_json(&self) -> Result<String, MeilisearchError> {
         if self.queries.is_empty() || self.queries.iter().any(|query| query.q.trim().is_empty()) {
             return Err(MeilisearchError::EmptyQuery);
+        }
+        if self.queries.iter().any(|query| {
+            query
+                .config
+                .ranking_score_threshold
+                .is_some_and(|threshold| {
+                    !threshold.is_finite() || !(0.0..=1.0).contains(&threshold)
+                })
+        }) {
+            return Err(MeilisearchError::InvalidRankingScoreThreshold);
         }
         serde_json::to_string(self).map_err(MeilisearchError::Serialization)
     }
@@ -455,6 +468,9 @@ impl IndexSettings {
 /// A compaction failure and any secondary fence-release failure.
 #[derive(Debug, Eq, Error, PartialEq)]
 pub enum CompactionError<E> {
+    /// The candidate and live indexes have the same identifier.
+    #[error("live and candidate index UIDs must be distinct")]
+    SameIndexUid,
     /// A stage failed and there is no secondary failure.
     #[error("index compaction failed: {0}")]
     Failed(E),
@@ -519,7 +535,9 @@ pub trait IndexCompaction: Sync {
     ///
     /// # Errors
     ///
-    /// Returns the stage error. Once fencing has started, an error first
+    /// Returns [CompactionError::SameIndexUid] before any operation if the two
+    /// identifiers match. Otherwise, a failure returns the stage error.
+    /// Once fencing has started, an error first
     /// triggers fence release and both errors are returned if release fails.
     /// Drive the future to completion so this cleanup can run.
     fn compact(
@@ -528,6 +546,9 @@ pub trait IndexCompaction: Sync {
         candidate: &IndexUid,
     ) -> impl Future<Output = Result<Self::Report, CompactionError<Self::Error>>> + Send {
         async move {
+            if live == candidate {
+                return Err(CompactionError::SameIndexUid);
+            }
             self.build_candidate(live, candidate)
                 .await
                 .map_err(CompactionError::Failed)?;

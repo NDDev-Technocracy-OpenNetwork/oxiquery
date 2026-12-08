@@ -119,7 +119,7 @@ assert_eq!(tsvector_text(&terms), "running run cafes cafe");
 
 ## Meilisearch
 
-Enable `meilisearch` for Meilisearch v1.15 and later. `IndexUid` accepts 1 to 400 ASCII letters, digits, hyphens, or underscores. Send the federated JSON body to `POST /multi-search` using your HTTP client. A lane mapper can select an index and options or return `None` to skip the lane.
+Enable `meilisearch` for Meilisearch v1.15 and later. `IndexUid` accepts 1 to 400 ASCII letters, digits, hyphens, or underscores. Send the federated JSON body to `POST /multi-search` using your HTTP client. A lane mapper can select an index and options or return `None` to skip the lane. Set `FederationOptions::facets_by_index` to request facet fields by index.
 
 ```rust
 use oxiquery::{
@@ -136,7 +136,7 @@ let route = LaneQueryConfig {
 let request = FederatedSearch::from_plan(
     &plan,
     |_| Some(route.clone()),
-    FederationOptions { offset: None, limit: Some(10) },
+    FederationOptions { limit: Some(10), ..FederationOptions::default() },
 );
 let body = request.to_json().unwrap();
 assert!(body.contains("\"indexUid\":\"items\""));
