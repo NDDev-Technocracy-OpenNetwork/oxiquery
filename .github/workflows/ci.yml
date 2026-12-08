@@ -18,6 +18,7 @@ jobs:
       tools: cargo-nextest@0.9.152,cargo-deny@0.22.2,cargo-shear@1.14.1
       rust-version: "1.100.1"
       rust-components: rustfmt,clippy
+      rust-targets: wasm32-unknown-unknown
 
   verify:
     strategy:
