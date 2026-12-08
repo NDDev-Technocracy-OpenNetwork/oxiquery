@@ -125,6 +125,7 @@ fn transliteration_prefers_longest_rules_and_respects_locale() {
         "әғң өұү ш қ қһ май ілім"
     );
     assert_eq!(kk.transliterate("A\u{308}i"), "әй");
+    assert_eq!(ru.transliterate("Привет mir"), "Привет мир");
     let rules = [
         Rule {
             latin: "shch",
@@ -179,6 +180,8 @@ fn kazakh_nominal_suffix_sequences() {
         ("қаламдарымнан", "қалам"),
         ("кітаптарында", "кітап"),
         ("орманға", "орман"),
+        ("дәптеріме", "дәптер"),
+        ("қалама", "қала"),
         ("тамақтың", "тамақ"),
         ("қаламды", "қалам"),
         ("кітабы", "кітап"),
@@ -291,6 +294,24 @@ fn planner_lanes_caps_guards_and_whole_tokens() {
             .iter()
             .any(|lane| lane.kind == LaneKind::Entity)
     );
+}
+
+#[test]
+fn rejected_lanes_do_not_consume_output_capacity() {
+    let planner = QueryPlanner::new(QueryPlannerConfig {
+        max_lanes: 2,
+        ..QueryPlannerConfig::default()
+    })
+    .with_guard(&Guard);
+    let make = |text: &str| QueryLane {
+        kind: LaneKind::Entity,
+        text: String::from(text),
+        weight: 80,
+        matching: MatchPolicy::WholeTokens,
+        reason: LaneReason::Caller,
+    };
+    let plan = planner.plan_with_lanes("山", [make(""), make(" "), make("entity")]);
+    assert_eq!(plan.lanes[1].text, "entity");
 }
 
 proptest! {

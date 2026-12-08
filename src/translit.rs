@@ -69,18 +69,18 @@ impl<'a> Transliterator<'a> {
                 output.push_str(token);
             } else {
                 let normalized = normalize(token);
-                let lower: String = normalized
-                    .chars()
-                    .flat_map(|ch| {
-                        if self.locale == Locale::Kazakh && ch == 'I' {
-                            'ı'.to_lowercase()
-                        } else if ch == 'İ' {
-                            'i'.to_lowercase()
-                        } else {
-                            ch.to_lowercase()
-                        }
-                    })
-                    .collect();
+                let mut lower = String::with_capacity(normalized.len());
+                for ch in normalized.chars() {
+                    if self.locale == Locale::Kazakh && ch == 'I' {
+                        lower.push('ı');
+                    } else if ch == 'İ' {
+                        lower.push('i');
+                    } else if is_latin(ch) {
+                        lower.extend(ch.to_lowercase());
+                    } else {
+                        lower.push(ch);
+                    }
+                }
                 let mut remaining = lower.as_str();
                 let mut last = None;
                 while let Some(ch) = remaining.chars().next() {

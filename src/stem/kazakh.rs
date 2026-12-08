@@ -140,6 +140,15 @@ fn case(word: &str) -> Option<(&str, bool)> {
     {
         return Some((base, true));
     }
+    if let Some(base) = word.strip_suffix(['а', 'е']) {
+        let back = word.ends_with('а');
+        if base.ends_with(['м', 'ң'])
+            && back_vowel(base).is_none_or(|harmony| harmony == back)
+            && possessive(base, true).is_some()
+        {
+            return Some((base, true));
+        }
+    }
     strip(
         word,
         &[

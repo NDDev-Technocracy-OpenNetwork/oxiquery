@@ -307,7 +307,7 @@ impl<'a> QueryPlanner<'a> {
         if !identifier {
             self.expand(query, &mut lanes);
         }
-        for lane in extra.into_iter().take(self.config.max_lanes) {
+        for lane in extra {
             if lanes.full() {
                 break;
             }
