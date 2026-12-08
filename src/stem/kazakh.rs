@@ -79,15 +79,17 @@ fn strip<'a>(word: &'a str, endings: Endings<'_>) -> Option<(&'a str, bool)> {
 
 fn plural(word: &str) -> Option<&str> {
     [
-        ("лар", "лер", "аәеёиіоөуұүыэюярй"),
-        ("дар", "дер", "зжлмнң"),
-        ("тар", "тер", HARD_FINALS),
+        ("лар", "лер", "аәеёиіоөуұүыэюярй", 3),
+        ("дар", "дер", "зжлмнң", 3),
+        ("тар", "тер", HARD_FINALS, 4),
     ]
     .iter()
-    .find_map(|&(back, front, finals)| {
+    .find_map(|&(back, front, finals, min_len)| {
         strip(word, &[(back, front, After::Any)])
             .map(|(base, _)| base)
-            .filter(|base| base.ends_with(|ch| finals.contains(ch)))
+            .filter(|base| {
+                base.ends_with(|ch| finals.contains(ch)) && base.chars().nth(min_len - 1).is_some()
+            })
     })
 }
 

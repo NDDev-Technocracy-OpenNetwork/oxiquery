@@ -28,7 +28,7 @@ let long = IndexTerms::project("Running cafés running lake", None, Projection::
 assert_eq!(long.differing, ["cafe", "run"]);
 ```
 
-Pass a Kazakh locale hint when Cyrillic words share spelling with Russian. The Kazakh stemmer removes nominal suffixes using vowel harmony and consonant agreement, with a minimum of three root letters. Dictionary lookup can complement it for short and ambiguous forms.
+Pass a Kazakh locale hint when Cyrillic words share spelling with Russian. The Kazakh stemmer removes nominal suffixes using vowel harmony and consonant agreement, with a minimum of three root letters, raised to four for the plural pair -тар/-тер to reduce false matches. Dictionary lookup can complement it for short and ambiguous forms.
 
 Query candidates carry a relative weight and a matching policy. The final token uses prefix matching by default. With trailing whitespace it uses whole-token matching. Exact input stays available as its own lane. A caller guard can reject the input or any candidate, and a caller can supply entity and custom lanes. Synonyms are one-hop lookups with explicit directions.
 
